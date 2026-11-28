@@ -1,0 +1,102 @@
+name: Build patched SiYuan arm/v7 image
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'SiYuan tag, e.g. v3.8.12'
+        required: true
+        default: v3.8.12
+      image:
+        description: 'Image name under your GHCR namespace'
+        required: true
+        default: siyuan-armv7
+      push:
+        description: 'Push to GHCR (false = build only)'
+        type: boolean
+        required: true
+        default: true
+      npm_registry:
+        description: 'Optional npm registry, leave empty for default'
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up QEMU for arm/v7
+        uses: docker/setup-qemu-action@v3
+        with:
+          platforms: arm
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Clone patched source
+        run: git clone --branch ${{ inputs.version }} https://github.com/siyuan-note/siyuan.git source
+
+      - name: Apply patch
+        working-directory: source
+        run: |
+          git apply --3way "$GITHUB_WORKSPACE/patches/siyuan.patch" || \
+          git apply "$GITHUB_WORKSPACE/patches/siyuan.patch"
+
+      - name: Write dockerignore
+        run: |
+          cat > source/.dockerignore <<'EOF'
+          .git
+          .github
+          **/node_modules
+          **/dist
+          *.log
+          EOF
+
+      - name: Resolve base image
+        id: base
+        run: |
+          VERSION="${{ inputs.version }}"
+          BASE="b3log/siyuan:${VERSION#v}"
+          if ! docker buildx imagetools inspect "$BASE" 2>/dev/null | grep -q 'linux/arm/v7'; then
+            echo "$BASE not available with arm/v7, falling back to latest"
+            BASE="b3log/siyuan:latest"
+          fi
+          echo "image=$BASE" >> "$GITHUB_OUTPUT"
+
+      - name: Login to GHCR
+        if: ${{ inputs.push }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build image
+        uses: docker/build-push-action@v6
+        with:
+          context: source
+          file: Dockerfile
+          platforms: linux/arm/v7
+          push: ${{ inputs.push }}
+          load: ${{ !inputs.push }}
+          build-args: |
+            BASE_IMAGE=${{ steps.base.outputs.image }}
+            GOPROXY=https://goproxy.cn,direct
+            NPM_REGISTRY=${{ inputs.npm_registry }}
+          tags: |
+            ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}:${{ inputs.version }}-armv7
+            ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}:armv7
+
+      - name: Verify architecture
+        if: ${{ !inputs.push }}
+        run: |
+          docker run --rm --entrypoint /bin/sh \
+            ghcr.io/${{ github.repository_owner }}/${{ inputs.image }}:armv7 -c \
+            'echo -n "ELF machine bytes: "; od -An -tx1 -j18 -N2 /opt/siyuan/kernel'
