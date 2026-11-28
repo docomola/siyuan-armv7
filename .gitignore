@@ -1,0 +1,5 @@
+source/
+verify-src/
+*.tar.gz
+*.log
+.DS_Store
