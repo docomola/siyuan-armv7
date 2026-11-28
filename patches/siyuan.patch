@@ -1,0 +1,179 @@
+diff --git forkSrcPrefix/app/src/config/entryVisibility/catalog.ts forkDstPrefix/app/src/config/entryVisibility/catalog.ts
+index f2a7030..2951b66 100644
+--- forkSrcPrefix/app/src/config/entryVisibility/catalog.ts
++++ forkDstPrefix/app/src/config/entryVisibility/catalog.ts
+@@ -694,8 +694,15 @@ const topBarBuiltinChildren = [
+     node("barBack", lang("goBack")),
+     node("barForward", lang("goForward")),
+     fixed("drag", lang("entryTopBarDrag")),
+-    node("toolbarVIP", lang("accountDisplayVIP")),
+-    node("toolbarTitle", lang("accountDisplayTitle")),
++    // 本地 mock 构建：顶栏付费标识与头衔默认隐藏
++    node("toolbarVIP", lang("accountDisplayVIP"), true, undefined, undefined, {
++        defaultVisible: () => false,
++        customDefaultVisible: false,
++    }),
++    node("toolbarTitle", lang("accountDisplayTitle"), true, undefined, undefined, {
++        defaultVisible: () => false,
++        customDefaultVisible: false,
++    }),
+     node("barPlugins", lang("plugin")),
+     node("barCommand", lang("commandPanel")),
+     node("barSearch", lang("globalSearch")),
+diff --git forkSrcPrefix/kernel/api/setting.go forkDstPrefix/kernel/api/setting.go
+index 7e9c522..7344d05 100644
+--- forkSrcPrefix/kernel/api/setting.go
++++ forkDstPrefix/kernel/api/setting.go
+@@ -463,18 +463,37 @@ var getPublish = contractHandler(apicontract.GetPublish, func(c *gin.Context, re
+ })
+ 
+ var getCloudUser = contractHandler(apicontract.GetCloudUser, func(c *gin.Context, request apicontract.SettingCloudUserRequest) apicontract.Response[*apicontract.SettingUser] {
+-	user, err := model.GetCloudUser(request.Token, request.Cached)
+-	data := settingUserPayload(user)
+-	if err == nil {
+-		return apicontract.Success(data)
+-	}
+-	if model.IsInvalidUserRefresh(err) {
+-		return apicontract.GetCloudUser.FailureWithData(255, model.Conf.Language(19), nil)
+-	}
+-	if model.IsCloudAssetSourceChange(err) {
+-		return apicontract.GetCloudUser.FailureWithData(1, err.Error(), data)
+-	}
+-	return apicontract.GetCloudUser.FailureWithData(1, model.Conf.Language(18), data)
++	// 本地 mock 构建：直接返回伪造的 VIP 用户，不请求云端
++	user := &conf.User{
++		UserId:                          "0",
++		UserName:                        "_",
++		UserAvatarURL:                   "data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7",
++		UserHomeBImgURL:                 "",
++		UserTitles:                      []*conf.UserTitle{},
++		UserIntro:                       "",
++		UserNickname:                    "",
++		UserCreateTime:                  "29991231 00:00:00",
++		UserSiYuanProExpireTime:         -1,
++		UserToken:                       "token",
++		UserTokenExpireTime:             "32503593600",
++		UserSiYuanRepoSize:              0,
++		UserSiYuanPointExchangeRepoSize: 0,
++		UserSiYuanAssetSize:             0,
++		UserTrafficUpload:               0,
++		UserTrafficDownload:             0,
++		UserTrafficAPIGet:               0,
++		UserTrafficAPIPut:               0,
++		UserTrafficTime:                 0,
++		UserSiYuanSubscriptionPlan:      0,
++		UserSiYuanSubscriptionStatus:    0,
++		UserSiYuanSubscriptionType:      1,
++		UserSiYuanOneTimePayStatus:      1,
++	}
++
++	// 只在内存里 mock，不落盘、不写 conf.json；重启后由前端启动时的本次调用重建登录态
++	model.Conf.SetUser(user)
++
++	return apicontract.Success(settingUserPayload(user))
+ }, func(c *gin.Context) *apicontract.Response[*apicontract.SettingUser] {
+ 	if model.IsAdminRoleContext(c) {
+ 		return nil
+diff --git forkSrcPrefix/kernel/api/system.go forkDstPrefix/kernel/api/system.go
+index 33f84e6..1ccae5b 100644
+--- forkSrcPrefix/kernel/api/system.go
++++ forkDstPrefix/kernel/api/system.go
+@@ -430,10 +430,10 @@ func normalizeCustomEmojiPath(name, ext string) (string, error) {
+ }
+ 
+ var checkUpdate = contractHandler(apicontract.SystemCheckUpdate, func(c *gin.Context, request apicontract.SystemCheckUpdateRequest) (ret apicontract.Response[apicontract.Null]) {
+-	ret = apicontract.Success(apicontract.Null{})
++	// ret = apicontract.Success(apicontract.Null{})
+ 
+-	showMsg := request.ShowMsg
+-	model.CheckUpdate(showMsg)
++	// showMsg := request.ShowMsg
++	// model.CheckUpdate(showMsg)
+ 	return
+ })
+ 
+diff --git forkSrcPrefix/kernel/conf/appearance.go forkDstPrefix/kernel/conf/appearance.go
+index 4f7aacc..cba3a63 100644
+--- forkSrcPrefix/kernel/conf/appearance.go
++++ forkDstPrefix/kernel/conf/appearance.go
+@@ -94,8 +94,8 @@ func NewAppearanceForContainer(mobile bool) *Appearance {
+ 		Icon:                  "litheness",
+ 		CodeBlockThemeLight:   "github",
+ 		CodeBlockThemeDark:    "base16/dracula",
+-		Lang:                  "en",
+-		CloseButtonBehavior:   0,
++		Lang:                  "zh_CN",
++		CloseButtonBehavior:   1,
+ 		HideToolbar:           true,
+ 		HideStatusBar:         false,
+ 		ShowFloatingStatusBar: false,
+diff --git forkSrcPrefix/kernel/conf/sync.go forkDstPrefix/kernel/conf/sync.go
+index 2a24195..f826939 100644
+--- forkSrcPrefix/kernel/conf/sync.go
++++ forkDstPrefix/kernel/conf/sync.go
+@@ -31,8 +31,8 @@ func NewSync() *Sync {
+ 		Enabled:             false,
+ 		Perception:          false,
+ 		Mode:                1,
+-		GenerateConflictDoc: false,
+-		Provider:            ProviderSiYuan,
++		GenerateConflictDoc: true,
++		Provider:            ProviderS3,
+ 		Interval:            30,
+ 		LAN:                 &LANSync{MaxConcurrentReqs: 16},
+ 	}
+diff --git forkSrcPrefix/kernel/conf/system.go forkDstPrefix/kernel/conf/system.go
+index 83bc953..85b0630 100644
+--- forkSrcPrefix/kernel/conf/system.go
++++ forkDstPrefix/kernel/conf/system.go
+@@ -61,7 +61,7 @@ type Onboarding struct {
+ func NewSystem() *System {
+ 	return &System{
+ 		NetworkProxy:       &NetworkProxy{},
+-		DownloadInstallPkg: true,
++		DownloadInstallPkg: false,
+ 		UpdateChannel:      UpdateChannelStable,
+ 	}
+ }
+diff --git forkSrcPrefix/kernel/model/cloud_service.go forkDstPrefix/kernel/model/cloud_service.go
+index 3f8cdcd..b5c4baa 100644
+--- forkSrcPrefix/kernel/model/cloud_service.go
++++ forkDstPrefix/kernel/model/cloud_service.go
+@@ -311,6 +311,9 @@ func refreshSubscriptionExpirationRemind() {
+ func refreshUser() {
+ 	defer logging.Recover()
+ 
++	// 本地 mock 构建禁用云端账号刷新，避免伪造 token 触发「获取社区用户账号失败」报错
++	return
++
+ 	if user := Conf.GetUser(); nil != user {
+ 		_, err := RefreshUser(user.UserToken)
+ 		if nil != err {
+diff --git forkSrcPrefix/kernel/model/mount.go forkDstPrefix/kernel/model/mount.go
+index 53ea29d..b9acde8 100644
+--- forkSrcPrefix/kernel/model/mount.go
++++ forkDstPrefix/kernel/model/mount.go
+@@ -600,8 +600,8 @@ func mountBox(boxID string) (alreadyMount bool, err error) {
+ 		task.AppendAsyncTaskWithDelay(task.PushMsg, 3*time.Second, util.PushErrMsg, Conf.Language(244), 7000)
+ 		go func() {
+ 			// 每次打开帮助文档时自动检查版本更新并提醒 https://github.com/siyuan-note/siyuan/issues/5057
+-			time.Sleep(time.Second * 10)
+-			CheckUpdate(true)
++			// time.Sleep(time.Second * 10)
++			// CheckUpdate(true)
+ 		}()
+ 	}
+ 
+diff --git forkSrcPrefix/kernel/model/updater.go forkDstPrefix/kernel/model/updater.go
+index e63c6a0..d04e206 100644
+--- forkSrcPrefix/kernel/model/updater.go
++++ forkDstPrefix/kernel/model/updater.go
+@@ -367,6 +367,8 @@ func isVersionUpToDate(releaseVer string) bool {
+ var skipInstallPkgPlatformCached = -1
+ 
+ func skipNewVerInstallPkg() bool {
++	return true
++
+ 	confSystemSnapshot := Conf.LoadSystem()
+ 
+ 	if skipInstallPkgPlatformCached == -1 {
